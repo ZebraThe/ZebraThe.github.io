@@ -510,6 +510,13 @@ html.halloween .deco.k-pk .di svg { animation: jack 3.2s ease-in-out infinite; }
   .candle.puff .smoke, .candle.out .ember, .candle.relit .flame, .candle .drip, .candle .spark { animation: none; }
   .bats { display: none; }
 }
+
+/* ===== ЗИМА: сосульки и сугроб в подвале ===== */
+.icicles { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; overflow: visible; }
+.icedrop { position: absolute; width: 3px; height: 5px; border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%; background: #CFE6FF; z-index: 2; pointer-events: none; animation: icedropf 1.3s ease-in forwards; }
+@keyframes icedropf { 0% { opacity: 0; transform: translateY(0); } 15% { opacity: .95; } 100% { opacity: 0; transform: translateY(46px); } }
+canvas.snowpile { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .icedrop { animation: none; } }
 </style>
 </head>
 
@@ -942,6 +949,7 @@ function applyLang(next) {
   updateUsTexts();
   U.forEach(f => f());
   renderReleases();
+  if (window.__snowShake) window.__snowShake(); // язык сменился: снег в подвале стряхивается
   try { localStorage.setItem("lang", lang); } catch (e) {}
 }
 
@@ -1305,7 +1313,7 @@ applyLang(saved === "en" ? "en" : "ru");
     ctx.clearRect(0, 0, w, h);
     for (var i = 0; i < parts.length; i++) {
       var f = parts[i];
-      f.y += f.v * dt;
+      f.y += f.v * dt * (kind === "snow" ? 1 + (window.__snowEn || 0) * 2.2 : 1);
       f.ph += f.fq * dt;
       f.x += wind * f.d * dt;
       if (f.x < -30) f.x = w + 30; else if (f.x > w + 30) f.x = -30;
@@ -1455,13 +1463,9 @@ applyLang(saved === "en" ? "en" : "ru");
     var foot = document.querySelector("footer"), sc = box(foot, "scene");
     if (mob) {
       put(sc, "tree", A.tree, at(54, 0.03) + "bottom:-7px;");
-      put(sc, "snow", A.snow, at(96, 0.27) + "bottom:6px;");
       if (xmas) put(sc, "cane", A.cane, at(17, 0.52) + "bottom:-4px;");
-      put(sc, "snow", A.snow, at(84, 0.76) + "bottom:6px;");
       put(sc, "tree", A.tree, at(44, 0.98) + "bottom:-7px;");
     } else {
-      put(sc, "snow", A.snow, at(110, 0.24) + "bottom:6px;");
-      put(sc, "snow", A.snow, at(100, 0.76) + "bottom:6px;");
       put(sc, "tree", A.tree, at(70, 0.06) + "bottom:-8px;");
       put(sc, "tree", A.tree, at(54, 0.93) + "bottom:-8px;");
       put(sc, "tree", A.tree, at(40, 0.13) + "bottom:-6px;");
@@ -1614,5 +1618,181 @@ applyLang(saved === "en" ? "en" : "ru");
 })();
 </script>
 
+
+<script>
+/* ===== ЗИМА: сосульки между блоками и сугроб в подвале (только в зимних режимах) ===== */
+(function () {
+  var root = document.documentElement;
+  var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var foot = document.querySelector("footer");
+
+  /* ---------- сосульки: редкие, у каждого блока своё количество и места ---------- */
+  var COUNTS = [3, 1, 5], tips = [], iceOn = false, dripT = 0;
+  function rng(s) { return function () { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }; }
+  function secs() { return Array.prototype.slice.call(document.querySelectorAll(".section")); }
+  /* нижняя кромка снежной шапки (та же волна, что в CSS): сосулька стартует прямо из неё, без щели */
+  var EDGE = [[0,6,8,6,10,12,20,12],[20,12,28,12,28,4,40,4],[40,4,50,4,52,10,60,10],[60,10,68,10,70,6,80,6],[80,6,92,6,92,14,100,14],[100,14,108,14,110,6,120,6]];
+  function edgeY(x) {
+    var u = ((x % 120) + 120) % 120, sg = EDGE[Math.min(5, Math.floor(u / 20))], lo = 0, hi = 1, t = .5;
+    for (var n = 0; n < 24; n++) {
+      t = (lo + hi) / 2; var m = 1 - t;
+      var bx = m*m*m*sg[0] + 3*m*m*t*sg[2] + 3*m*t*t*sg[4] + t*t*t*sg[6];
+      if (bx < u) lo = t; else hi = t;
+    }
+    var q = 1 - t;
+    return q*q*q*sg[1] + 3*q*q*t*sg[3] + 3*q*t*t*sg[5] + t*t*t*sg[7] - 1;   /* −1: шапка сдвинута на 1px вверх */
+  }
+  function iceBuild() {
+    tips = [];
+    secs().forEach(function (sec, i) {
+      var old = sec.querySelector(".icicles"); if (old) old.remove();
+      tips[i] = [];
+      if (!iceOn) return;
+      var w = sec.clientWidth, r = rng(101 + i * 977), n = COUNTS[i % COUNTS.length];
+      var cl = n > 3 ? 2 : 1, cs = [];
+      for (var c = 0; c < cl; c++) cs.push(w * (.1 + r() * .8));
+      var o = "";
+      for (var k = 0; k < n; k++) {
+        var x = Math.max(12, Math.min(w - 12, cs[k % cl] + (r() - .5) * 90));
+        var len = 20 + r() * r() * 34 + r() * 12, wd = 3.2 + len * .05 + r() * 1.2, j = (r() - .5) * 2.5, tx = x + j;
+        var e = edgeY(x), ty = e + len, id = "ig" + i + "_" + k, xl = x - wd / 2, xr = x + wd / 2;
+        /* сверху сосулька уходит внутрь снега (белое на белом), ниже кромки плавно голубеет */
+        o += '<linearGradient id="' + id + '" gradientUnits="userSpaceOnUse" x1="0" y1="' + e + '" x2="0" y2="' + ty + '"><stop offset="0" stop-color="#F2F6FB"/><stop offset="1" stop-color="#A9D2F5" stop-opacity=".5"/></linearGradient>' +
+             '<path d="M' + xl + ' 0V' + e + 'C' + xl + ' ' + (e + len * .5) + ' ' + (tx - wd * .12) + ' ' + (e + len * .82) + ' ' + tx + ' ' + ty +
+             'C' + (tx + wd * .12) + ' ' + (e + len * .82) + ' ' + xr + ' ' + (e + len * .5) + ' ' + xr + ' ' + e + 'V0Z" fill="url(#' + id + ')"/>' +
+             '<path d="M' + (x - wd * .15) + ' ' + (e + 2) + 'L' + (x - wd * .05 + j * .5) + ' ' + (e + len * .6) + '" stroke="#fff" stroke-opacity=".7" stroke-width=".8" stroke-linecap="round" fill="none"/>';
+        if (r() < .35) o += '<circle cx="' + tx + '" cy="' + (ty + 4) + '" r="1.2" fill="#CFE6FF" opacity=".85"/>';
+        tips[i].push([tx, ty]);
+      }
+      sec.insertAdjacentHTML("beforeend", '<svg class="icicles" width="' + w + '" height="100" viewBox="0 0 ' + w + ' 100" aria-hidden="true">' + o + '</svg>');
+    });
+  }
+  function iceDrip() {
+    clearTimeout(dripT);
+    if (!iceOn || reduce) return;
+    var all = secs(), i = Math.floor(Math.random() * all.length), list = tips[i] || [], t = list[Math.floor(Math.random() * list.length)];
+    if (t) {
+      var r = all[i].getBoundingClientRect();
+      if (r.bottom > 0 && r.top < innerHeight) {
+        var d = document.createElement("div"); d.className = "icedrop";
+        d.style.left = (t[0] - 1.5) + "px"; d.style.top = (t[1] + 2) + "px";
+        all[i].appendChild(d); setTimeout(function () { d.remove(); }, 1400);
+      }
+    }
+    dripT = setTimeout(iceDrip, 3500 + Math.random() * 4500);
+  }
+
+  /* ---------- сугроб: копится в подвале, пока крутишь страницу и водишь мышью ---------- */
+  var pc = null, g = null, CW = 4, W = 0, H = 0, N = 0, hh = [], pp = [], K = .3, shaking = 0, on = false, raf = 0, en = 0, mdist = 0, acc = 0, lastY = 0, last = 0;
+  /* сила снега по дате: 1 дек слабо, к 31 дек максимум */
+  function pK() {
+    var d = new Date(), md = (d.getMonth() + 1) * 100 + d.getDate(), k;
+    if (md >= 1201 && md <= 1231) k = .3 + .7 * (d.getDate() - 1) / 30;
+    else if (md <= 114) k = 1;
+    else k = .3;
+    if (root.classList.contains("xmas")) k = Math.max(k, .65);
+    return k;
+  }
+  function pSize() {
+    if (!pc) return;
+    var dpr = Math.min(devicePixelRatio || 1, 2);
+    W = foot.clientWidth; H = foot.clientHeight;
+    pc.width = W * dpr; pc.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    N = Math.ceil(W / CW) + 1; while (hh.length < N) hh.push(0); hh.length = N;
+  }
+  var PB = 28;   /* сугроб лежит поверх гребня волны */
+  function pMax() { return Math.max(6, Math.min(8 + 48 * K, H - 110, 56)); }   /* потолок: текст подвала не закрывается */
+  function surf(i) { return hh[i] + PB * Math.min(1, hh[i] / 10); }
+  function pLand(x) {
+    var c = Math.max(0, Math.min(N - 1, (x / CW) | 0)), a = .5 * (.4 + K * .8), m = pMax();
+    for (var j = -3; j <= 3; j++) { var i = c + j; if (i >= 0 && i < N) hh[i] = Math.min(m, hh[i] + a * (1 - Math.abs(j) / 4)); }
+  }
+  function pSweep(x, dx) {
+    var c = Math.max(0, Math.min(N - 1, (x / CW) | 0)), R = 9, dir = dx < 0 ? -1 : 1, f = Math.min(1, Math.abs(dx) / 10 + .3), rem = 0;
+    for (var j = -R; j <= R; j++) { var i = c + j; if (i < 0 || i >= N) continue; var cut = hh[i] * .4 * f * (1 - Math.abs(j) / (R + 1)); hh[i] -= cut; rem += cut; }
+    var t = Math.max(0, Math.min(N - 1, c + dir * (R + 3)));
+    for (var k = -3; k <= 3; k++) { var q = t + k; if (q >= 0 && q < N) hh[q] = Math.min(pMax(), hh[q] + rem * .15); }
+    for (var n = 0; n < 2; n++) pp.push({ x: x, y: H - surf(c) - 2, vx: dir * (60 + Math.random() * 70), vy: -70 - Math.random() * 60, g: 380, r: 1.2 + Math.random() * 1.6 });
+  }
+  function pShake() {
+    shaking = .8;
+    for (var i = 0; i < N; i += 3) if (hh[i] > 1) pp.push({ x: i * CW, y: H - surf(i), vx: (Math.random() - .5) * 50, vy: -50 * Math.random(), g: 520, r: 2 + hh[i] / 12 });
+  }
+  window.__snowShake = function () { if (on) pShake(); };
+
+  addEventListener("pointermove", function (e) { mdist += Math.hypot(e.movementX || 0, e.movementY || 0); }, { passive: true });
+  foot.addEventListener("pointermove", function (e) {
+    if (!on || e.pointerType === "touch") return;
+    if (e.target.closest && e.target.closest(".deco")) return;   /* ёлки и сугробы-декор остаются кликабельными */
+    var r = pc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, c = Math.max(0, Math.min(N - 1, (x / CW) | 0));
+    if (hh[c] > 2 && y > H - surf(c) - 14 && (e.movementX || e.movementY)) pSweep(x, e.movementX);
+  });
+
+  function pFrame(t) {
+    var dt = Math.min((t - last) / 1000, .05); last = t;
+    var sy = scrollY, sd = Math.abs(sy - lastY); lastY = sy;
+    var inp = Math.min(1, Math.max(sd / 50, mdist / 70)); mdist = 0;
+    en = Math.max(en * Math.pow(.08, dt), inp);
+    window.__snowEn = en;
+
+    var vis = foot.getBoundingClientRect().top < innerHeight;
+    acc += en * 260 * dt;
+    while (acc >= 1) {
+      acc--; var x = Math.random() * W;
+      if (vis && pp.length < 260) pp.push({ x: x, y: -4, vx: (Math.random() - .5) * 14, vy: 50 + Math.random() * 50, r: 1 + Math.random() * 1.6, snow: 1 });
+      else pLand(x);
+    }
+    for (var i = pp.length - 1; i >= 0; i--) {
+      var p = pp[i]; p.vy += (p.g || 0) * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      var c = Math.max(0, Math.min(N - 1, (p.x / CW) | 0));
+      if (p.snow && p.y >= H - surf(c)) { pLand(p.x); pp.splice(i, 1); }
+      else if (p.y > H + 10 || p.x < -10 || p.x > W + 10) pp.splice(i, 1);
+    }
+    if (shaking > 0) { shaking -= dt; for (var k = 0; k < N; k++) hh[k] *= Math.pow(.0005, dt); if (shaking <= 0) for (var z = 0; z < N; z++) hh[z] = 0; }
+    for (var j = 0; j < N - 1; j++) { var d = hh[j] - hh[j + 1], ad = Math.abs(d); if (ad > 2.2) { var m = (ad - 2.2) * .25 * (d > 0 ? 1 : -1); hh[j] -= m; hh[j + 1] += m; } }
+
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = "#fff"; g.globalAlpha = .9;
+    pp.forEach(function (q) { g.beginPath(); g.arc(q.x, q.y, q.r, 0, 6.3); g.fill(); });
+    g.globalAlpha = 1;
+    var any = false; for (var a = 0; a < N; a++) if (hh[a] > .3) { any = true; break; }
+    if (any) {
+      var gr = g.createLinearGradient(0, H - pMax() - PB, 0, H); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(1, "#E4ECF8");
+      g.fillStyle = gr; g.beginPath(); g.moveTo(0, H);
+      for (var b = 0; b < N; b++) g.lineTo(b * CW, H - surf(b));
+      g.lineTo(W, H); g.closePath(); g.fill();
+    }
+    raf = requestAnimationFrame(pFrame);
+  }
+  function pileSync(want) {
+    if (want && !reduce) {
+      if (!pc) {
+        pc = document.createElement("canvas"); pc.className = "snowpile"; pc.setAttribute("aria-hidden", "true");
+        foot.insertBefore(pc, foot.firstChild);   /* под текстом подвала */
+        g = pc.getContext("2d");
+      }
+      pc.style.display = ""; K = pK(); pSize();
+      if (!on) { on = true; last = performance.now(); lastY = scrollY; raf = requestAnimationFrame(pFrame); }
+    } else {
+      on = false; cancelAnimationFrame(raf);
+      if (pc) pc.style.display = "none";
+      for (var i = 0; i < hh.length; i++) hh[i] = 0;
+      pp.length = 0; window.__snowEn = 0;
+    }
+  }
+
+  function apply() {
+    var win = root.classList.contains("winter");   /* winter и xmas */
+    iceOn = win; iceBuild(); clearTimeout(dripT); if (win) iceDrip();
+    pileSync(win);
+  }
+  var prev = window.__sync;
+  window.__sync = function () { if (prev) prev(); apply(); };
+  apply();
+  var rzT = 0;
+  addEventListener("resize", function () { clearTimeout(rzT); rzT = setTimeout(function () { iceBuild(); if (on) pSize(); }, 150); });
+  addEventListener("load", function () { iceBuild(); if (on) pSize(); });
+})();
+</script>
 </body>
 </html>
