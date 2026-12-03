@@ -516,6 +516,7 @@ html.halloween .deco.k-pk .di svg { animation: jack 3.2s ease-in-out infinite; }
 .icedrop { position: absolute; width: 3px; height: 5px; border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%; background: #CFE6FF; z-index: 2; pointer-events: none; animation: icedropf 1.3s ease-in forwards; }
 @keyframes icedropf { 0% { opacity: 0; transform: translateY(0); } 15% { opacity: .95; } 100% { opacity: 0; transform: translateY(46px); } }
 canvas.snowpile { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+canvas.snowledge { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 9; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .icedrop { animation: none; } }
 </style>
 </head>
@@ -1718,7 +1719,7 @@ applyLang(saved === "en" ? "en" : "ru");
     shaking = .8;
     for (var i = 0; i < N; i += 3) if (hh[i] > 1) pp.push({ x: i * CW, y: H - surf(i), vx: (Math.random() - .5) * 50, vy: -50 * Math.random(), g: 520, r: 2 + hh[i] / 12 });
   }
-  window.__snowShake = function () { if (on) pShake(); };
+  window.__snowShake = function () { if (on) { pShake(); lShake(); } };
 
   addEventListener("pointermove", function (e) { mdist += Math.hypot(e.movementX || 0, e.movementY || 0); }, { passive: true });
   foot.addEventListener("pointermove", function (e) {
@@ -1757,13 +1758,200 @@ applyLang(saved === "en" ? "en" : "ru");
     g.globalAlpha = 1;
     var any = false; for (var a = 0; a < N; a++) if (hh[a] > .3) { any = true; break; }
     if (any) {
-      var gr = g.createLinearGradient(0, H - pMax() - PB, 0, H); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(1, "#E4ECF8");
+      var gr = g.createLinearGradient(0, H - pMax() - PB, 0, H); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(.45, "#DCE8F7"); gr.addColorStop(1, "#AFC5E2");
       g.fillStyle = gr; g.beginPath(); g.moveTo(0, H);
       for (var b = 0; b < N; b++) g.lineTo(b * CW, H - surf(b));
       g.lineTo(W, H); g.closePath(); g.fill();
+      /* тень под гребнем: сугроб читается даже на белой волне */
+      g.strokeStyle = "rgba(125,160,208,.55)"; g.lineWidth = 1.6; g.beginPath();
+      for (var c2 = 0; c2 < N; c2++) { var yy = H - surf(c2) + 6; if (c2) g.lineTo(c2 * CW, yy); else g.moveTo(0, yy); }
+      g.stroke();
     }
+    lUpdate(dt);
     raf = requestAnimationFrame(pFrame);
   }
+  /* ---------- снег на заголовках, фото, обложках и границах блоков ---------- */
+  var LCW = 3, ledges = [], lc = null, lg = null, lp = [], lfm = null, lo2 = null, lastW = 0;
+  /* [селектор, тип (text: на верхушках букв, box: на верхнем крае), макс. высота, сдвиг основания] */
+  var LT = [[".hero h1", "text", 16], ["#about h2, #us h2, #releases h2", "text", 9], [".us-big", "text", 10], [".closing", "text", 10],
+            [".us-shot", "box", 11, 1], ["#release-list .cover", "box", 10, 1], [".section", "box", 11, 1], [".contacts", "box", 10, 1]];
+  function lSize() {
+    if (!lc) return;
+    var dpr = Math.min(devicePixelRatio || 1, 2);
+    lc.width = innerWidth * dpr; lc.height = innerHeight * dpr; lg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function lPush(el, minX, by, cap, M, merge, cw) {
+    var valid = [];
+    for (var i = 0; i < by.length; i++) if (!isNaN(by[i]) && cap[i] > .15) valid.push(i);
+    if (!valid.length) return;
+    ledges.push({ el: el, minX: minX, n: by.length, by: by, cap: cap, valid: valid, h: new Float32Array(by.length), M: M, acc: 0, skip: false, hide: false, merge: merge, cw: cw, er: null });
+  }
+  /* колонка считается краем, если рядом нет буквы или контур делает резкую ступеньку (боковая стенка буквы) */
+  function lEdge(T, i, n) {
+    if (i < 0 || i >= n || isNaN(T[i])) return true;
+    if (i > 0 && (isNaN(T[i - 1]) || Math.abs(T[i] - T[i - 1]) > 2.5)) return true;
+    if (i < n - 1 && (isNaN(T[i + 1]) || Math.abs(T[i + 1] - T[i]) > 2.5)) return true;
+    return false;
+  }
+  function lBuild() {
+    ledges = [];
+    if (!on) return;
+    if (!lfm) { lfm = document.createElement("canvas").getContext("2d"); lo2 = document.createElement("canvas"); }
+    LT.forEach(function (t) {
+      Array.prototype.forEach.call(document.querySelectorAll(t[0]), function (el) {
+        var er = el.getBoundingClientRect(), i;
+        if (er.width < 8) return;
+        if (t[1] === "box") {   /* верхний край блока: снег чуть заходит внутрь (без щели), к углам сходит на нет */
+          var nb = Math.max(1, Math.ceil(er.width / 3)), by0 = [], cap0 = [];
+          for (i = 0; i < nb; i++) { by0.push(t[3] || 0); cap0.push(Math.sin(Math.min(1, (Math.min(i, nb - 1 - i) * 3 + 2) / 10) * Math.PI / 2)); }
+          lPush(el, 0, by0, cap0, t[2], true, 3);
+          return;
+        }
+        var cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        lfm.font = font;
+        var fa = lfm.measureText("Hg").fontBoundingBoxAscent || fs * .9, groups = {};
+        var tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nd, rg = document.createRange();
+        while ((nd = tw.nextNode())) {
+          var tx = nd.nodeValue;
+          for (var c = 0; c < tx.length; c++) {
+            var ch = tx.charAt(c); if (/\s/.test(ch)) continue;
+            if (!(lfm.measureText(ch).actualBoundingBoxAscent > fs * .4)) continue;   /* запятые и точки без снега */
+            rg.setStart(nd, c); rg.setEnd(nd, c + 1);
+            var rr = rg.getBoundingClientRect(); if (!rr.width) continue;
+            var key = Math.round(rr.top), gp = groups[key] || (groups[key] = { top: rr.top, minX: rr.left, maxX: rr.right, ch: [] });
+            gp.minX = Math.min(gp.minX, rr.left); gp.maxX = Math.max(gp.maxX, rr.right); gp.ch.push({ c: ch, x: rr.left });
+          }
+        }
+        var lastGp = null;
+        Object.keys(groups).forEach(function (kk) { if (!lastGp || groups[kk].top > lastGp.top) lastGp = groups[kk]; });
+        if (lastGp) {
+          var pr = document.createElement("span");
+          pr.style.cssText = "display:inline-block;width:0;height:0;overflow:hidden";
+          el.appendChild(pr);
+          var fb = pr.getBoundingClientRect().bottom - lastGp.top;
+          el.removeChild(pr);
+          if (fb > fs * .5 && Math.abs(fb - fa) < fs * .35) fa = fb;   /* настоящая базовая линия вместо оценки по метрикам */
+        }
+        /* каждая строка: рисуем её буквы в невидимый холст и берём настоящий верхний контур с точностью в 1 пиксель */
+        Object.keys(groups).forEach(function (key) {
+          var gp = groups[key], ow = Math.ceil(gp.maxX - gp.minX) + 4, oh = Math.ceil(fs * 1.5) + 4;
+          lo2.width = ow; lo2.height = oh;
+          var og = lo2.getContext("2d", { willReadFrequently: true });
+          og.font = font; og.fillStyle = "#000";
+          gp.ch.forEach(function (q) { og.fillText(q.c, q.x - gp.minX + 2, fa + 2); });
+          var d = og.getImageData(0, 0, ow, oh).data, nc = ow - 4, T = [], by = [], cap = [], x, y;
+          for (i = 0; i < nc; i++) {
+            var best = NaN; x = i + 2;
+            for (y = 0; y < oh; y++) if (d[(y * ow + x) * 4 + 3] > 20) { best = y; break; }
+            T.push(best);
+          }
+          for (i = 0; i < nc; i++) {
+            if (isNaN(T[i])) { by.push(NaN); cap.push(0); continue; }
+            /* расстояние до края буквы: к краю снег плавно сходит на нет, а не торчит куском */
+            var dl = 0, dr = 0;
+            while (dl < 8 && !lEdge(T, i - dl, nc) && i - dl - 1 >= 0) dl++;
+            while (dr < 8 && !lEdge(T, i + dr, nc) && i + dr + 1 < nc) dr++;
+            var edge = Math.sin(Math.min(1, Math.min(dl, dr) / 8) * Math.PI / 2);
+            /* крутизна поверхности: на крутых скатах снег не держится */
+            var l = T[i - 3], r2 = T[i + 3], sl;
+            if (!isNaN(l) && !isNaN(r2)) sl = (r2 - l) / 6; else if (!isNaN(l)) sl = (T[i] - l) / 3; else if (!isNaN(r2)) sl = (r2 - T[i]) / 3; else sl = .6;
+            by.push(gp.top - er.top + T[i] - 2);
+            cap.push(edge * Math.max(0, Math.min(1, (.95 - Math.abs(sl)) / .6)));
+          }
+          lPush(el, gp.minX - er.left, by, cap, t[2], false, 1);
+        });
+      });
+    });
+  }
+  function lInit() {
+    if (!lc) {
+      lc = document.createElement("canvas"); lc.className = "snowledge"; lc.setAttribute("aria-hidden", "true");
+      document.body.appendChild(lc); lg = lc.getContext("2d");
+    }
+    lc.style.display = ""; lSize(); lastW = innerWidth; lBuild();
+  }
+  function lOff() { ledges = []; lp.length = 0; if (lc) lc.style.display = "none"; }
+  function lUpdate(dt) {
+    if (!lc) return;
+    var k = .4 + .6 * K, hot = en > .02, a = .5 * (.4 + K * .8);
+    ledges.forEach(function (le) {
+      var er = le.el.getBoundingClientRect(); le.er = er;
+      le.skip = er.width < 8;
+      le.hide = !le.skip && le.el.classList.contains("reveal") && !le.el.classList.contains("in");   /* снег копится, но не рисуется, пока блок не проявился */
+      if (le.skip) return;
+      var cw = le.cw, sp = cw === 1 ? 6 : 2, ga = cw === 1 ? a * 1.3 : a, m = le.M * k;
+      if (hot) {
+        le.acc += en * dt * le.valid.length * cw * .0833;
+        while (le.acc >= 1) {
+          le.acc--; var c = le.valid[(Math.random() * le.valid.length) | 0];
+          for (var j = -sp; j <= sp; j++) { var i = c + j; if (i >= 0 && i < le.n && !isNaN(le.by[i])) le.h[i] = Math.min(m * le.cap[i], le.h[i] + ga * (1 - Math.abs(j) / (sp + 1))); }
+        }
+      }
+      var passes = cw === 1 ? 3 : 1, thr = cw === 1 ? .7 : 1.6;
+      for (var ps = 0; ps < passes; ps++) for (var q = 0; q < le.n - 1; q++) {
+        if (isNaN(le.by[q]) || isNaN(le.by[q + 1])) continue;
+        var d = le.h[q] - le.h[q + 1], ad = Math.abs(d);
+        if (ad > thr) { var mv = (ad - thr) * .25 * (d > 0 ? 1 : -1); le.h[q] -= mv; le.h[q + 1] += mv; }
+      }
+      for (var z0 = 0; z0 < le.n; z0++) if (le.h[z0] > m * le.cap[z0]) le.h[z0] = m * le.cap[z0];
+    });
+    lg.clearRect(0, 0, innerWidth, innerHeight);
+    ledges.forEach(function (le) {
+      if (le.skip || le.hide) return;
+      var er = le.er, cw = le.cw, L = er.left + le.minX, T = er.top, mg = le.merge, ov = mg ? 0 : 2.8;   /* ov: снег заходит в букву, зазора нет */
+      if (er.bottom < -30 || er.top > innerHeight + 30) return;
+      var i = 0;
+      while (i < le.n) {
+        if (isNaN(le.by[i]) || le.h[i] < .2) { i++; continue; }
+        var s0 = i; i++;
+        while (i < le.n && !isNaN(le.by[i]) && le.h[i] >= .2 && Math.abs(le.by[i] - le.by[i - 1]) < 3.5) i++;
+        var e0 = i - 1, q, mn = 1e9, mx = -1e9;
+        for (q = s0; q <= e0; q++) { mn = Math.min(mn, le.by[q] - le.h[q]); mx = Math.max(mx, le.by[q]); }
+        if (mg) lg.fillStyle = "#F2F6FB";   /* цвет снежной шапки блока: стык не виден */
+        else { var gr = lg.createLinearGradient(0, T + mn, 0, T + mx + ov + 1); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(.6, "#F8FBFE"); gr.addColorStop(1, "#F2F6FB");   /* низ = цвет буквы */ lg.fillStyle = gr; }
+        lg.beginPath(); lg.moveTo(L + s0 * cw, T + le.by[s0] + ov);
+        for (q = s0; q <= e0; q++) lg.lineTo(L + (q + .5) * cw, T + le.by[q] - le.h[q]);
+        lg.lineTo(L + (e0 + 1) * cw, T + le.by[e0] + ov);
+        for (q = e0; q >= s0; q--) lg.lineTo(L + (q + .5) * cw, T + le.by[q] + ov);
+        lg.closePath(); lg.fill();
+      }
+    });
+    lg.fillStyle = "#fff";
+    for (var z = lp.length - 1; z >= 0; z--) {
+      var p = lp[z]; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+      if (p.life <= 0 || p.y > innerHeight + 10) { lp.splice(z, 1); continue; }
+      lg.globalAlpha = Math.min(1, p.life * 2); lg.beginPath(); lg.arc(p.x, p.y, p.r, 0, 6.3); lg.fill();
+    }
+    lg.globalAlpha = 1;
+  }
+  /* мышь смахивает снег с букв, рамок и краёв блоков */
+  addEventListener("pointermove", function (e) {
+    if (!on || e.pointerType === "touch" || !(e.movementX || e.movementY)) return;
+    ledges.forEach(function (le) {
+      if (le.skip || le.hide || !le.er) return;
+      var er = le.er, cw = le.cw, c = ((e.clientX - er.left - le.minX) / cw) | 0, R = Math.round(18 / cw), hit = false, j, i;
+      if (c < -R || c >= le.n + R) return;
+      for (j = -R; j <= R && !hit; j++) {
+        i = c + j; if (i < 0 || i >= le.n || isNaN(le.by[i]) || le.h[i] < .8) continue;
+        if (e.clientY > er.top + le.by[i] - le.h[i] - 6 && e.clientY < er.top + le.by[i] + 6) hit = true;
+      }
+      if (!hit) return;
+      for (j = -R; j <= R; j++) { i = c + j; if (i >= 0 && i < le.n) le.h[i] *= 1 - .55 * (1 - Math.abs(j) / (R + 1)); }
+      for (var n = 0; n < 2 && lp.length < 300; n++) lp.push({ x: e.clientX, y: e.clientY - 2, vx: (Math.random() - .5) * 90, vy: -20 - Math.random() * 40, g: 320, r: 1 + Math.random() * 1.4, life: .9 });
+    });
+  }, { passive: true });
+  function lShake() {
+    ledges.forEach(function (le) {
+      if (le.skip || le.hide || !le.er || le.er.bottom < 0 || le.er.top > innerHeight) return;
+      var stp = Math.max(3, Math.round(9 / le.cw));
+      for (var i = 0; i < le.n; i += stp) {
+        if (isNaN(le.by[i]) || le.h[i] < 1 || lp.length > 220) continue;
+        lp.push({ x: le.er.left + le.minX + (i + .5) * le.cw, y: le.er.top + le.by[i] - le.h[i], vx: (Math.random() - .5) * 60, vy: -30 * Math.random(), g: 520, r: 1.2 + le.h[i] / 5, life: 1.2 });
+      }
+    });
+    lBuild();   /* заново измеряем буквы (язык сменился); снег начинается с нуля */
+  }
+
   function pileSync(want) {
     if (want && !reduce) {
       if (!pc) {
@@ -1773,11 +1961,12 @@ applyLang(saved === "en" ? "en" : "ru");
       }
       pc.style.display = ""; K = pK(); pSize();
       if (!on) { on = true; last = performance.now(); lastY = scrollY; raf = requestAnimationFrame(pFrame); }
+      lInit();
     } else {
       on = false; cancelAnimationFrame(raf);
       if (pc) pc.style.display = "none";
       for (var i = 0; i < hh.length; i++) hh[i] = 0;
-      pp.length = 0; window.__snowEn = 0;
+      pp.length = 0; window.__snowEn = 0; lOff();
     }
   }
 
@@ -1790,8 +1979,9 @@ applyLang(saved === "en" ? "en" : "ru");
   window.__sync = function () { if (prev) prev(); apply(); };
   apply();
   var rzT = 0;
-  addEventListener("resize", function () { clearTimeout(rzT); rzT = setTimeout(function () { iceBuild(); if (on) pSize(); }, 150); });
-  addEventListener("load", function () { iceBuild(); if (on) pSize(); });
+  addEventListener("resize", function () { clearTimeout(rzT); rzT = setTimeout(function () { iceBuild(); if (on) { pSize(); lSize(); if (innerWidth !== lastW) { lastW = innerWidth; lBuild(); } } }, 150); });
+  addEventListener("load", function () { iceBuild(); if (on) { pSize(); lBuild(); } });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { iceBuild(); if (on) { pSize(); lBuild(); } });
 })();
 </script>
 </body>
