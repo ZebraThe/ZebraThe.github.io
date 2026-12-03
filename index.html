@@ -516,6 +516,8 @@ html.halloween .deco.k-pk .di svg { animation: jack 3.2s ease-in-out infinite; }
 .icedrop { position: absolute; width: 3px; height: 5px; border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%; background: #CFE6FF; z-index: 2; pointer-events: none; animation: icedropf 1.3s ease-in forwards; }
 @keyframes icedropf { 0% { opacity: 0; transform: translateY(0); } 15% { opacity: .95; } 100% { opacity: 0; transform: translateY(46px); } }
 canvas.snowpile { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+.snowlayer { position: absolute; left: 0; top: 0; width: 100%; height: 0; z-index: 9; pointer-events: none; }
+.snowlayer canvas { position: absolute; pointer-events: none; }
 canvas.snowledge { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 9; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .icedrop { animation: none; } }
 </style>
@@ -1771,7 +1773,7 @@ applyLang(saved === "en" ? "en" : "ru");
     raf = requestAnimationFrame(pFrame);
   }
   /* ---------- снег на заголовках, фото, обложках и границах блоков ---------- */
-  var LCW = 3, ledges = [], lc = null, lg = null, lp = [], lfm = null, lo2 = null, lastW = 0;
+  var LCW = 3, ledges = [], lc = null, lg = null, lp = [], lfm = null, lo2 = null, lastW = 0, layer = null, lpWas = false;
   /* [селектор, тип (text: на верхушках букв, box: на верхнем крае), макс. высота, сдвиг основания] */
   var LT = [[".hero h1", "text", 16], ["#about h2, #us h2, #releases h2", "text", 9], [".us-big", "text", 10], [".closing", "text", 10],
             [".us-shot", "box", 11, 1], ["#release-list .cover", "box", 10, 1], [".section", "box", 11, 1], [".contacts", "box", 10, 1]];
@@ -1781,10 +1783,17 @@ applyLang(saved === "en" ? "en" : "ru");
     lc.width = innerWidth * dpr; lc.height = innerHeight * dpr; lg.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   function lPush(el, minX, by, cap, M, merge, cw) {
-    var valid = [];
-    for (var i = 0; i < by.length; i++) if (!isNaN(by[i]) && cap[i] > .15) valid.push(i);
-    if (!valid.length) return;
-    ledges.push({ el: el, minX: minX, n: by.length, by: by, cap: cap, valid: valid, h: new Float32Array(by.length), M: M, acc: 0, skip: false, hide: false, merge: merge, cw: cw, er: null });
+    var valid = [], mn = 1e9, mx = -1e9, i;
+    for (i = 0; i < by.length; i++) if (!isNaN(by[i])) { mn = Math.min(mn, by[i]); mx = Math.max(mx, by[i]); if (cap[i] > .15) valid.push(i); }
+    if (!valid.length || !layer) return;
+    var top = mn - M - 3, hgt = (mx - mn) + M + 3 + (merge ? 0 : 2.8) + 3, wCss = by.length * cw, dpr = Math.min(devicePixelRatio || 1, 2);
+    var cv = document.createElement("canvas");
+    cv.width = Math.ceil(wCss * dpr); cv.height = Math.ceil(hgt * dpr);
+    cv.style.width = wCss + "px"; cv.style.height = hgt + "px"; cv.style.display = "none";
+    layer.appendChild(cv);
+    var cx = cv.getContext("2d"); cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ledges.push({ el: el, minX: minX, n: by.length, by: by, cap: cap, valid: valid, h: new Float32Array(by.length), M: M, acc: 0, skip: false, hide: false, merge: merge, cw: cw,
+                  cv: cv, cx: cx, top: top, hgt: hgt, dirty: true, relax: 0, px: -1e9, py: -1e9, shown: false, t0: 0 });
   }
   /* колонка считается краем, если рядом нет буквы или контур делает резкую ступеньку (боковая стенка буквы) */
   function lEdge(T, i, n) {
@@ -1795,6 +1804,7 @@ applyLang(saved === "en" ? "en" : "ru");
   }
   function lBuild() {
     ledges = [];
+    if (layer) layer.textContent = "";
     if (!on) return;
     if (!lfm) { lfm = document.createElement("canvas").getContext("2d"); lo2 = document.createElement("canvas"); }
     LT.forEach(function (t) {
@@ -1865,71 +1875,86 @@ applyLang(saved === "en" ? "en" : "ru");
   }
   function lInit() {
     if (!lc) {
-      lc = document.createElement("canvas"); lc.className = "snowledge"; lc.setAttribute("aria-hidden", "true");
+      lc = document.createElement("canvas"); lc.className = "snowledge"; lc.setAttribute("aria-hidden", "true");   /* только для летящих хлопьев */
       document.body.appendChild(lc); lg = lc.getContext("2d");
+      layer = document.createElement("div"); layer.className = "snowlayer"; layer.setAttribute("aria-hidden", "true");   /* сам снег: часть страницы, едет вместе с ней */
+      document.body.appendChild(layer);
     }
-    lc.style.display = ""; lSize(); lastW = innerWidth; lBuild();
+    lc.style.display = ""; layer.style.display = ""; lSize(); lastW = innerWidth; lBuild();
   }
-  function lOff() { ledges = []; lp.length = 0; if (lc) lc.style.display = "none"; }
+  function lOff() { ledges = []; lp.length = 0; if (layer) { layer.textContent = ""; layer.style.display = "none"; } if (lc) lc.style.display = "none"; }
+  function lDraw(le) {
+    var g2 = le.cx, cw = le.cw, mg = le.merge, ov = mg ? 0 : 2.8, tp = le.top;   /* ov: снег заходит в букву, зазора нет */
+    g2.clearRect(0, 0, le.n * cw + 2, le.hgt + 2);
+    var i = 0;
+    while (i < le.n) {
+      if (isNaN(le.by[i]) || le.h[i] < .2) { i++; continue; }
+      var s0 = i; i++;
+      while (i < le.n && !isNaN(le.by[i]) && le.h[i] >= .2 && Math.abs(le.by[i] - le.by[i - 1]) < 3.5) i++;
+      var e0 = i - 1, q, mn = 1e9, mx = -1e9;
+      for (q = s0; q <= e0; q++) { mn = Math.min(mn, le.by[q] - le.h[q]); mx = Math.max(mx, le.by[q]); }
+      if (mg) g2.fillStyle = "#F2F6FB";   /* цвет снежной шапки блока: стык не виден */
+      else { var gr = g2.createLinearGradient(0, mn - tp, 0, mx + ov + 1 - tp); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(.6, "#F8FBFE"); gr.addColorStop(1, "#F2F6FB"); g2.fillStyle = gr; }   /* низ = цвет буквы */
+      g2.beginPath(); g2.moveTo(s0 * cw, le.by[s0] + ov - tp);
+      for (q = s0; q <= e0; q++) g2.lineTo((q + .5) * cw, le.by[q] - le.h[q] - tp);
+      g2.lineTo((e0 + 1) * cw, le.by[e0] + ov - tp);
+      for (q = e0; q >= s0; q--) g2.lineTo((q + .5) * cw, le.by[q] + ov - tp);
+      g2.closePath(); g2.fill();
+    }
+  }
   function lUpdate(dt) {
     if (!lc) return;
-    var k = .4 + .6 * K, hot = en > .02, a = .5 * (.4 + K * .8);
+    var k = .4 + .6 * K, hot = en > .02, a = .5 * (.4 + K * .8), now = performance.now();
     ledges.forEach(function (le) {
-      var er = le.el.getBoundingClientRect(); le.er = er;
+      var er = le.el.getBoundingClientRect();
       le.skip = er.width < 8;
-      le.hide = !le.skip && le.el.classList.contains("reveal") && !le.el.classList.contains("in");   /* снег копится, но не рисуется, пока блок не проявился */
-      if (le.skip) return;
+      var rv = le.el.classList.contains("reveal");
+      if (rv && !le.el.classList.contains("in")) { le.hide = true; le.t0 = 0; }
+      else { if (rv && !le.t0) le.t0 = now; le.hide = rv && now - le.t0 < 1200; }   /* ждём, пока блок доедет на место */
+      if (le.skip) { if (le.shown) { le.cv.style.display = "none"; le.shown = false; } return; }
       var cw = le.cw, sp = cw === 1 ? 6 : 2, ga = cw === 1 ? a * 1.3 : a, m = le.M * k;
       if (hot) {
         le.acc += en * dt * le.valid.length * cw * .0833;
         while (le.acc >= 1) {
-          le.acc--; var c = le.valid[(Math.random() * le.valid.length) | 0];
+          le.acc--; le.relax = 24;
+          var c = le.valid[(Math.random() * le.valid.length) | 0];
           for (var j = -sp; j <= sp; j++) { var i = c + j; if (i >= 0 && i < le.n && !isNaN(le.by[i])) le.h[i] = Math.min(m * le.cap[i], le.h[i] + ga * (1 - Math.abs(j) / (sp + 1))); }
         }
       }
-      var passes = cw === 1 ? 3 : 1, thr = cw === 1 ? .7 : 1.6;
-      for (var ps = 0; ps < passes; ps++) for (var q = 0; q < le.n - 1; q++) {
-        if (isNaN(le.by[q]) || isNaN(le.by[q + 1])) continue;
-        var d = le.h[q] - le.h[q + 1], ad = Math.abs(d);
-        if (ad > thr) { var mv = (ad - thr) * .25 * (d > 0 ? 1 : -1); le.h[q] -= mv; le.h[q + 1] += mv; }
+      if (le.relax > 0) {
+        le.relax--; le.dirty = true;
+        var passes = cw === 1 ? 3 : 1, thr = cw === 1 ? .7 : 1.6;
+        for (var ps = 0; ps < passes; ps++) for (var q = 0; q < le.n - 1; q++) {
+          if (isNaN(le.by[q]) || isNaN(le.by[q + 1])) continue;
+          var d = le.h[q] - le.h[q + 1], ad = Math.abs(d);
+          if (ad > thr) { var mv = (ad - thr) * .25 * (d > 0 ? 1 : -1); le.h[q] -= mv; le.h[q + 1] += mv; }
+        }
+        for (var z0 = 0; z0 < le.n; z0++) if (le.h[z0] > m * le.cap[z0]) le.h[z0] = m * le.cap[z0];
       }
-      for (var z0 = 0; z0 < le.n; z0++) if (le.h[z0] > m * le.cap[z0]) le.h[z0] = m * le.cap[z0];
+      if (le.hide) { if (le.shown) { le.cv.style.display = "none"; le.shown = false; } return; }
+      /* холст стоит в координатах страницы: при прокрутке он едет вместе с текстом и не отстаёт */
+      var px = er.left + scrollX + le.minX, py = er.top + scrollY + le.top;
+      if (Math.abs(px - le.px) > .4 || Math.abs(py - le.py) > .4) { le.px = px; le.py = py; le.cv.style.left = px + "px"; le.cv.style.top = py + "px"; }
+      if (!le.shown) { le.cv.style.display = ""; le.shown = true; le.dirty = true; }
+      if (le.dirty && er.bottom > -1500 && er.top < innerHeight + 1500) { lDraw(le); le.dirty = false; }
     });
-    lg.clearRect(0, 0, innerWidth, innerHeight);
-    ledges.forEach(function (le) {
-      if (le.skip || le.hide) return;
-      var er = le.er, cw = le.cw, L = er.left + le.minX, T = er.top, mg = le.merge, ov = mg ? 0 : 2.8;   /* ov: снег заходит в букву, зазора нет */
-      if (er.bottom < -30 || er.top > innerHeight + 30) return;
-      var i = 0;
-      while (i < le.n) {
-        if (isNaN(le.by[i]) || le.h[i] < .2) { i++; continue; }
-        var s0 = i; i++;
-        while (i < le.n && !isNaN(le.by[i]) && le.h[i] >= .2 && Math.abs(le.by[i] - le.by[i - 1]) < 3.5) i++;
-        var e0 = i - 1, q, mn = 1e9, mx = -1e9;
-        for (q = s0; q <= e0; q++) { mn = Math.min(mn, le.by[q] - le.h[q]); mx = Math.max(mx, le.by[q]); }
-        if (mg) lg.fillStyle = "#F2F6FB";   /* цвет снежной шапки блока: стык не виден */
-        else { var gr = lg.createLinearGradient(0, T + mn, 0, T + mx + ov + 1); gr.addColorStop(0, "#FFFFFF"); gr.addColorStop(.6, "#F8FBFE"); gr.addColorStop(1, "#F2F6FB");   /* низ = цвет буквы */ lg.fillStyle = gr; }
-        lg.beginPath(); lg.moveTo(L + s0 * cw, T + le.by[s0] + ov);
-        for (q = s0; q <= e0; q++) lg.lineTo(L + (q + .5) * cw, T + le.by[q] - le.h[q]);
-        lg.lineTo(L + (e0 + 1) * cw, T + le.by[e0] + ov);
-        for (q = e0; q >= s0; q--) lg.lineTo(L + (q + .5) * cw, T + le.by[q] + ov);
-        lg.closePath(); lg.fill();
+    /* летящие хлопья (смахнули мышью, стряхнули при смене языка) */
+    if (lp.length || lpWas) {
+      lg.clearRect(0, 0, innerWidth, innerHeight); lg.fillStyle = "#fff";
+      for (var zz = lp.length - 1; zz >= 0; zz--) {
+        var p = lp[zz]; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0 || p.y > innerHeight + 10) { lp.splice(zz, 1); continue; }
+        lg.globalAlpha = Math.min(1, p.life * 2); lg.beginPath(); lg.arc(p.x, p.y, p.r, 0, 6.3); lg.fill();
       }
-    });
-    lg.fillStyle = "#fff";
-    for (var z = lp.length - 1; z >= 0; z--) {
-      var p = lp[z]; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
-      if (p.life <= 0 || p.y > innerHeight + 10) { lp.splice(z, 1); continue; }
-      lg.globalAlpha = Math.min(1, p.life * 2); lg.beginPath(); lg.arc(p.x, p.y, p.r, 0, 6.3); lg.fill();
+      lg.globalAlpha = 1; lpWas = lp.length > 0;
     }
-    lg.globalAlpha = 1;
   }
   /* мышь смахивает снег с букв, рамок и краёв блоков */
   addEventListener("pointermove", function (e) {
     if (!on || e.pointerType === "touch" || !(e.movementX || e.movementY)) return;
     ledges.forEach(function (le) {
-      if (le.skip || le.hide || !le.er) return;
-      var er = le.er, cw = le.cw, c = ((e.clientX - er.left - le.minX) / cw) | 0, R = Math.round(18 / cw), hit = false, j, i;
+      if (le.skip || le.hide) return;
+      var er = le.el.getBoundingClientRect(), cw = le.cw, c = ((e.clientX - er.left - le.minX) / cw) | 0, R = Math.round(18 / cw), hit = false, j, i;
       if (c < -R || c >= le.n + R) return;
       for (j = -R; j <= R && !hit; j++) {
         i = c + j; if (i < 0 || i >= le.n || isNaN(le.by[i]) || le.h[i] < .8) continue;
@@ -1937,18 +1962,23 @@ applyLang(saved === "en" ? "en" : "ru");
       }
       if (!hit) return;
       for (j = -R; j <= R; j++) { i = c + j; if (i >= 0 && i < le.n) le.h[i] *= 1 - .55 * (1 - Math.abs(j) / (R + 1)); }
+      le.dirty = true; le.relax = 24;
       for (var n = 0; n < 2 && lp.length < 300; n++) lp.push({ x: e.clientX, y: e.clientY - 2, vx: (Math.random() - .5) * 90, vy: -20 - Math.random() * 40, g: 320, r: 1 + Math.random() * 1.4, life: .9 });
+      lpWas = true;
     });
   }, { passive: true });
   function lShake() {
     ledges.forEach(function (le) {
-      if (le.skip || le.hide || !le.er || le.er.bottom < 0 || le.er.top > innerHeight) return;
+      if (le.skip || le.hide) return;
+      var er = le.el.getBoundingClientRect();
+      if (er.bottom < 0 || er.top > innerHeight) return;
       var stp = Math.max(3, Math.round(9 / le.cw));
       for (var i = 0; i < le.n; i += stp) {
         if (isNaN(le.by[i]) || le.h[i] < 1 || lp.length > 220) continue;
-        lp.push({ x: le.er.left + le.minX + (i + .5) * le.cw, y: le.er.top + le.by[i] - le.h[i], vx: (Math.random() - .5) * 60, vy: -30 * Math.random(), g: 520, r: 1.2 + le.h[i] / 5, life: 1.2 });
+        lp.push({ x: er.left + le.minX + (i + .5) * le.cw, y: er.top + le.by[i] - le.h[i], vx: (Math.random() - .5) * 60, vy: -30 * Math.random(), g: 520, r: 1.2 + le.h[i] / 5, life: 1.2 });
       }
     });
+    lpWas = true;
     lBuild();   /* заново измеряем буквы (язык сменился); снег начинается с нуля */
   }
 
