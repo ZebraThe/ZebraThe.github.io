@@ -264,7 +264,7 @@ h2 {
 .lb-close { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: 16px; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
 
 /* ===== РЕЛИЗЫ ===== */
-.releases { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 48px 32px; }
+.releases { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 48px 32px; }
 .releases { align-items: start; }
 .release { display: block; }
 .cover { position: relative; display: block; aspect-ratio: 1 / 1; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
@@ -516,10 +516,12 @@ html.halloween .deco.k-pk .di svg { animation: jack 3.2s ease-in-out infinite; }
 .icedrop { position: absolute; width: 3px; height: 5px; border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%; background: #CFE6FF; z-index: 2; pointer-events: none; animation: icedropf 1.3s ease-in forwards; }
 @keyframes icedropf { 0% { opacity: 0; transform: translateY(0); } 15% { opacity: .95; } 100% { opacity: 0; transform: translateY(46px); } }
 canvas.snowpile { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
-.snowlayer { position: absolute; left: 0; top: 0; width: 100%; height: 0; z-index: 9; pointer-events: none; }
+.snowlayer { position: absolute; left: 0; top: 0; width: 100%; height: 0; z-index: 9; pointer-events: none; overflow-x: clip; }
 .snowlayer canvas { position: absolute; pointer-events: none; }
 canvas.snowledge { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 9; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .icedrop { animation: none; } }
+/* планшет: четыре релиза двумя ровными рядами, без одинокой обложки */
+@media (min-width: 561px) and (max-width: 900px) { .releases { grid-template-columns: repeat(2, 1fr); } }
 </style>
 </head>
 
@@ -715,7 +717,10 @@ const releases = [
             en: "A lyrical and tragic reflection on the loss of a loved one. It is especially personal for the members of the band." } },
   { title: "Ants",         date: "2026-10-17", type: "Сингл", cover: "ants.jpg",         link: "https://band.link/inZwD",
     note: { ru: "Громкий и разрывающий душу трек, попытка создать что-то хаотичное, но при этом знакомое.",
-            en: "A loud, soul-tearing track, an attempt to create something chaotic yet familiar." } }
+            en: "A loud, soul-tearing track, an attempt to create something chaotic yet familiar." } },
+  { title: "Soft Snow",    date: "2026-12-07", type: "Сингл", cover: "soft-snow.jpg",    link: "https://band.link/knjgG",
+    note: { ru: "Рефлексия о ностальгии и ушедших временах. Музыка и слова писались отдельно друг от друга, но удивительным образом сошлись уже на первом прогоне.",
+            en: "A reflection on nostalgia and times gone by. The music and the lyrics were written separately, yet somehow came together on the very first run-through." } }
 ];
 
 /* ===== АНГЛИЙСКИЙ ПЕРЕВОД =====
@@ -1812,7 +1817,7 @@ applyLang(saved === "en" ? "en" : "ru");
         var er = el.getBoundingClientRect(), i;
         if (er.width < 8) return;
         if (t[1] === "box") {   /* верхний край блока: снег чуть заходит внутрь (без щели), к углам сходит на нет */
-          var nb = Math.max(1, Math.ceil(er.width / 3)), by0 = [], cap0 = [];
+          var nb = Math.max(1, Math.floor(er.width / 3)), by0 = [], cap0 = [];
           for (i = 0; i < nb; i++) { by0.push(t[3] || 0); cap0.push(Math.sin(Math.min(1, (Math.min(i, nb - 1 - i) * 3 + 2) / 10) * Math.PI / 2)); }
           lPush(el, 0, by0, cap0, t[2], true, 3);
           return;
